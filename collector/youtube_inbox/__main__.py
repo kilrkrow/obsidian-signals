@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 from .ingest import ingest_raw
 from .notes import refresh_youtube_notes
 from .paths import vault_root
 from .server import DEFAULT_HOST, DEFAULT_PORT, serve
+from .takeout import (
+    DEFAULT_SLEEP_SECONDS,
+    TAKEOUT_PATH_ENV,
+    TakeoutError,
+    backfill_takeout,
+    format_summary,
+)
 from .watch import process_inbox, watch_inbox
 
 
@@ -29,6 +37,41 @@ def main(argv: list[str] | None = None) -> int:
 
     sum_p = sub.add_parser("summarize", help="Add a missing AI summary and box the transcript")
     sum_p.add_argument("video_id", nargs="*", help="Video ids to refresh. Default: every YouTube note")
+
+    backfill_p = sub.add_parser(
+        "backfill-takeout",
+        help="One-shot import of one Google Takeout watch-history.json (JSON only)",
+    )
+    backfill_p.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help=f"Path to watch-history.json, or a folder that contains it. Default: {TAKEOUT_PATH_ENV}",
+    )
+    backfill_p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Count would-import / skipped entries and write nothing",
+    )
+    backfill_ex = backfill_p.add_mutually_exclusive_group()
+    backfill_ex.add_argument(
+        "--limit",
+        type=int,
+        metavar="N",
+        help="Fetch and import at most N new videos",
+    )
+    backfill_ex.add_argument(
+        "--all",
+        action="store_true",
+        dest="import_all",
+        help="Import every remaining candidate (required for a real unattended run)",
+    )
+    backfill_p.add_argument(
+        "--sleep",
+        type=float,
+        default=DEFAULT_SLEEP_SECONDS,
+        help=f"Seconds to wait between metadata fetches (default: {DEFAULT_SLEEP_SECONDS})",
+    )
 
     args = parser.parse_args(argv)
     print(f"Vault: {vault_root()}", file=sys.stderr)
@@ -67,6 +110,28 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         watch_inbox(poll_seconds=args.poll)
         return 0
+
+    if args.cmd == "backfill-takeout":
+        export = args.path or (os.environ.get(TAKEOUT_PATH_ENV) or "").strip()
+        if not export:
+            print(
+                f"Pass a path to watch-history.json or set {TAKEOUT_PATH_ENV}.",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            summary = backfill_takeout(
+                export,
+                dry_run=args.dry_run,
+                limit=args.limit,
+                import_all=args.import_all,
+                sleep_seconds=args.sleep,
+            )
+        except TakeoutError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(format_summary(summary), end="")
+        return 1 if summary.failed else 0
 
     return 2
 

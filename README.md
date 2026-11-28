@@ -61,6 +61,7 @@ The settings tab and the pane show the plugin version (`Signals <version>`).
 | `SIGNALS_YT_COOKIES_BROWSER` | tries `firefox`, `edge`, `chrome` | Browser cookies for captions. The plugin sets it from **Caption browser**. |
 | `SIGNALS_TZ` | system time zone | IANA time zone (for example `Europe/Berlin`) used to pick "today" for daily notes and run records. |
 | `SIGNALS_SUMMARY_MODEL` | `gemma4:e4b` | Local Ollama model for the optional summary (see below). |
+| `SIGNALS_TAKEOUT_PATH` | (none) | Default path to a Takeout `watch-history.json` for `backfill-takeout` when no path argument is given. |
 
 ### What the collector writes (relative to the vault)
 
@@ -84,6 +85,65 @@ The settings tab and the pane show the plugin version (`Signals <version>`).
   Nothing is sent to a cloud AI service.
 - Notes are written only inside your vault.
 
+## Backfill from Google Takeout
+
+This is a one-shot collector command that imports past YouTube watch history
+from one Google Takeout export. It overrides an earlier Signals rule that a
+Takeout backfill had to be per-pick, never a bulk ingest: a **one-time**
+import is now in scope. It is not a schedule, a folder watcher, or a plugin
+UI, and it will not re-run on its own.
+
+**Warning:** a real run fetches metadata (and captions, when available) from
+YouTube for every video it imports, the same way a live `ingest` does. Use
+`--dry-run` first. The export file is only read from the path you pass; it
+is never copied into the vault, never committed, and never uploaded.
+
+### Accepted format
+
+JSON only: a `watch-history.json` array of My Activity records, as produced
+when you request YouTube history from [Google Takeout](https://takeout.google.com/)
+in JSON (typical path after unzip: `YouTube and YouTube Music/history/watch-history.json`).
+Each record uses Google's fields: `header`, `title`, `titleUrl`, `subtitles`,
+`time`, `products`, `activityControls`, and sometimes `details` (ads use
+`From Google Ads`). See Google's
+[My Activity schema](https://developers.google.com/data-portability/schema-reference/my_activity).
+
+HTML Takeout exports (`watch-history.html`) are not accepted; re-export as
+JSON. The command takes a file path, or a folder that contains
+`watch-history.json`. You can also set `SIGNALS_TAKEOUT_PATH`.
+
+### Command
+
+```
+python -m youtube_inbox backfill-takeout /path/to/watch-history.json --dry-run
+python -m youtube_inbox backfill-takeout /path/to/watch-history.json --limit 20
+python -m youtube_inbox backfill-takeout /path/to/watch-history.json --all
+```
+
+`--dry-run` prints counts and writes nothing. A real run requires `--limit N`
+or `--all`. The command is single-threaded and waits one second between
+metadata fetches by default (`--sleep` to change that).
+
+### Filters
+
+Videos already present as notes under `Machine/Reference/YouTube/` are
+skipped before any network fetch. An id that appears more than once in the
+export is imported once. Also skipped, and counted by reason:
+
+- Shorts (`/shorts/` URLs)
+- items without a normal watch URL (removed videos, community posts, other
+  non-watch activity) and ads (`details` of `From Google Ads`)
+- videos under 60 seconds, using the duration from the metadata fetch, so
+  this filter is applied after fetch and before a note is written (not
+  evaluated during `--dry-run`)
+
+Takeout watch history has no autoplay marker (the official schema and
+current exports have no such field), so this command does not attempt an
+autoplay filter.
+
+Imported notes and daily thumbnail pins use the same shape as a live
+`ingest`, including preservation of an existing `## My notes` section.
+
 ## Supported OS
 
 - Windows: primary and tested.
@@ -94,6 +154,7 @@ The settings tab and the pane show the plugin version (`Signals <version>`).
 
 - Plugin: `npm ci`, `npm run build`, `npm test`.
 - Collector: `pip install -e collector/`, then `pytest collector/tests`.
+  One-shot Takeout import: `python -m youtube_inbox backfill-takeout --help`.
 - `test/fixtures/fake_youtube_inbox/` is a fake collector for tests and live
   checks: point **Repo root** at it, and it runs the real collector code with
   fixture metadata instead of contacting YouTube. `SIGNALS_FAKE_MODE`

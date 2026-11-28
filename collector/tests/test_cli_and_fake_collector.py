@@ -30,7 +30,7 @@ def run(cwd: Path, *args: str, env_extra: dict[str, str] | None = None) -> subpr
 def test_real_cli_help() -> None:
     proc = run(COLLECTOR, "--help")
     assert proc.returncode == 0
-    for cmd in ("ingest", "serve", "watch", "summarize"):
+    for cmd in ("ingest", "serve", "watch", "summarize", "backfill-takeout"):
         assert cmd in proc.stdout
 
 
