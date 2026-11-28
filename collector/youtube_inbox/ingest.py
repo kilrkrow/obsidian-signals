@@ -77,12 +77,18 @@ status: {result.status}
     return path
 
 
-def ingest_video_id(video_id: str, *, vault: Path | None = None) -> IngestResult:
+def ingest_video_id(
+    video_id: str,
+    *,
+    vault: Path | None = None,
+    meta: dict | None = None,
+) -> IngestResult:
     root = vault or vault_root()
     started = datetime.now(timezone.utc)
     result = IngestResult(video_id=video_id)
     try:
-        meta = fetch_video(video_id)
+        if meta is None:
+            meta = fetch_video(video_id)
         previous = ""
         previous_path = video_note_path(root, video_id)
         if previous_path.exists():

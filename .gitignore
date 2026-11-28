@@ -31,3 +31,8 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Real Google Takeout exports (synthetic fixtures use other filenames)
+Takeout/
+watch-history.json
+watch-history.html
