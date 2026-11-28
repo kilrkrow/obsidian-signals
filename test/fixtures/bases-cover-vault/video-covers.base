@@ -1,0 +1,35 @@
+filters:
+  and:
+    - 'note.type == "youtube"'
+properties:
+  thumbnail:
+    displayName: Thumbnail
+  title:
+    displayName: Title
+  id:
+    displayName: Id
+views:
+  - type: cards
+    name: Gallery
+    order:
+      - note.title
+      - note.id
+    sort:
+      - property: file.name
+        direction: ASC
+    image: note.thumbnail
+    imageAspectRatio: 0.5625
+    imageFit: cover
+    cardSize: 200
+  - type: cards
+    name: Gallery contain
+    order:
+      - note.title
+      - note.id
+    sort:
+      - property: file.name
+        direction: ASC
+    image: note.thumbnail
+    imageAspectRatio: 0.5625
+    imageFit: contain
+    cardSize: 200
