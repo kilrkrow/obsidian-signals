@@ -187,6 +187,13 @@ test("card reads the resubmit flag and optional status from the backfill note fo
   assert.equal(plain.resubmit, false);
 });
 
+test("card reads the last frontmatter key of a CRLF note (Windows checkout)", () => {
+  const crlf = fixture("backfill-queued.md").replace(/\r?\n/g, "\r\n");
+  const card = cardFromNote("Signals/YouTube/4z2i6UsQG1k.md", crlf);
+  assert.equal(card.resubmit, true);
+  assert.equal(card.title, "A synthetic \"quoted\": title");
+});
+
 // --- Byte-preserving flag write (P-A) ----------------------------------------
 
 for (const name of ["backfill.md", "backfill-crlf.md", "backfill-unknown-props.md"]) {

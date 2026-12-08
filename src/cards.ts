@@ -17,7 +17,8 @@ export interface VideoCard {
 
 export function parseFrontmatter(text: string): Record<string, string> {
   if (!text.startsWith("---")) return {};
-  const end = text.indexOf("\n---", 3);
+  // `\r?` so a CRLF note (for example from a Windows checkout) ends at its closing `---`.
+  const end = text.search(/\r?\n---/);
   if (end < 0) return {};
   const out: Record<string, string> = {};
   for (const line of text.slice(4, end).split(/\r?\n/)) {
