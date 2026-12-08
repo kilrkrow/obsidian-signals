@@ -1,3 +1,7 @@
+// Node runs the tests with type stripping, which needs the explicit .ts extension.
+// @ts-expect-error TS5097: esbuild resolves this import when bundling the plugin.
+import { isPrevBackup, isResubmitFlagged, normalizeNotesFolder, readSignalsStatus, type SignalsStatus } from "./resubmit.ts";
+
 export interface VideoCard {
   id: string;
   title: string;
@@ -5,11 +9,16 @@ export interface VideoCard {
   status: string;
   collectedAt: string;
   path: string;
+  /** `signals_resubmit` read as flagged (boolean true or the string "true", any case). */
+  resubmit: boolean;
+  /** Optional `signals_status` written by an external process ("" when missing or unknown). */
+  signalsStatus: SignalsStatus;
 }
 
 export function parseFrontmatter(text: string): Record<string, string> {
   if (!text.startsWith("---")) return {};
-  const end = text.indexOf("\n---", 3);
+  // `\r?` so a CRLF note (for example from a Windows checkout) ends at its closing `---`.
+  const end = text.search(/\r?\n---/);
   if (end < 0) return {};
   const out: Record<string, string> = {};
   for (const line of text.slice(4, end).split(/\r?\n/)) {
@@ -22,10 +31,22 @@ export function parseFrontmatter(text: string): Record<string, string> {
       } catch {
         /* keep the raw scalar */
       }
+    } else if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+      // Single-quoted YAML scalar: '' is an escaped quote.
+      value = value.slice(1, -1).replace(/''/g, "'");
     }
     out[match[1]] = value;
   }
   return out;
+}
+
+/**
+ * Grid membership: markdown notes in the notes folder, excluding backup copies that an
+ * external process may leave (`<id>.prev.md`, `<id>.prev-<stamp>.md`).
+ */
+export function isGridNote(path: string, notesFolder: string): boolean {
+  const folder = normalizeNotesFolder(notesFolder);
+  return path.startsWith(folder) && path.toLowerCase().endsWith(".md") && !isPrevBackup(path);
 }
 
 export function cardFromNote(path: string, text: string): VideoCard {
@@ -38,6 +59,8 @@ export function cardFromNote(path: string, text: string): VideoCard {
     status: meta.collection_status || "ok",
     collectedAt: meta.collected_at || "",
     path,
+    resubmit: isResubmitFlagged(meta),
+    signalsStatus: readSignalsStatus(meta),
   };
 }
 

@@ -167,3 +167,41 @@
   color: var(--text-muted);
   text-align: right;
 }
+
+/* Resubmit for AI summary (opt-in). Theme variables only. */
+.signals-pill.is-queued {
+  color: var(--background-primary);
+  background: var(--text-normal);
+  border-color: var(--text-normal);
+}
+
+.signals-pill.is-no-transcript {
+  color: var(--text-normal);
+  border-style: dashed;
+  border-color: var(--text-normal);
+}
+
+.signals-resubmit-bar {
+  display: flex;
+  margin: 8px 0 12px;
+  max-width: var(--file-line-width);
+}
+
+/* 44px minimum hit area. */
+.signals-resubmit-button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 16px;
+}
+
+.signals-resubmit-button.is-queued[disabled] {
+  opacity: 1;
+  color: var(--background-primary);
+  background-color: var(--text-normal);
+  cursor: default;
+}
+
+.setting-item.is-disabled .setting-item-name,
+.setting-item.is-disabled .setting-item-description {
+  color: var(--text-faint);
+}

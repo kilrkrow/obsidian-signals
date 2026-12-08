@@ -49,6 +49,8 @@ plugin and delete its folder by hand. Settings do not carry over.
 | Python | blank | Collector interpreter. Blank uses `<repo root>/.venv/Scripts/python.exe` or `<repo root>/.venv/bin/python` if present, else `python`. |
 | Caption browser | `firefox` | Browser whose YouTube cookies yt-dlp may use to fetch captions when anonymous captions are rate-limited. |
 | Repo root | blank | Folder the collector runs from (it must contain `youtube_inbox`, for example this repo's `collector/`). Blank uses the parent folder of the vault. |
+| Enable resubmit for AI summary | off | Opt-in. See [Resubmit for AI summary](#resubmit-for-ai-summary-opt-in). |
+| Notes folder | `Machine/Reference/YouTube/` | Folder the Signals pane grid lists, while the resubmit feature is on. |
 
 Signals ships no default hotkeys; bind its command under Settings > Hotkeys.
 The settings tab and the pane show the plugin version (`Signals <version>`).
@@ -69,6 +71,81 @@ The settings tab and the pane show the plugin version (`Signals <version>`).
 - `Human/Daily/<YYYY-MM-DD>.md` and `Machine/Daily/<YYYY-MM-DD>.md`: a
   thumbnail pin under `## Captured` (one per video, newest first).
 - `Machine/Runs/<YYYY-MM-DD>/...-youtube-inbox-<id>-<run>.md`: a run record.
+
+## Resubmit for AI summary (opt-in)
+
+Off by default. Turn it on with **Enable resubmit for AI summary** in
+Settings > Signals.
+
+When it is on, Signals lets you queue a YouTube note so that an external
+process (for example a scheduled script) can re-collect it, for example when
+the note landed without captions or a summary. Signals only sets a
+frontmatter flag. It does not contact YouTube, poll any playlist, or run the
+external process.
+
+**Ways to queue a note**
+
+- The command **Signals: Resubmit for AI summary** (no default hotkey). It is
+  listed only while a Signals YouTube note is active.
+- A **Resubmit for AI summary** button at the top of a Signals YouTube note,
+  below the title and properties, in Reading view and Live Preview. After you
+  click it, the button reads `Queued...` and is disabled. When the external
+  process clears the flag, the button goes back to `Resubmit for AI summary`
+  without reopening the note.
+
+**Signals YouTube note**: a markdown note whose `id` frontmatter field is an
+11-character YouTube id, or, when there is no `id`, whose file name is one.
+The `type` field is not checked. Backup copies named `<id>.prev.md` or
+`<id>.prev-<YYYY-MM-DD-HHMM>.md` are never treated as Signals YouTube notes and are not
+listed in the Signals pane grid. Only these two exact forms count as backup
+copies (`<id>.preview.md` is a normal note). Prev copies are always hidden
+from the grid, the badge, the command and the button, even when the resubmit
+feature is off.
+
+**Frontmatter contract**
+
+| Field | Written by | Meaning |
+|---|---|---|
+| `signals_resubmit` | Signals sets `true`; the external process sets `false` or removes it | `true` means "queued". Signals reads boolean `true` and the string `"true"` (any case) as queued. |
+| `signals_status` | external process (optional) | `ok`, `no-transcript` or `no-transcript-final`. When present, `no-transcript` and `no-transcript-final` show a `no transcript` pill on the grid card, and `no-transcript-final` makes the note button read `No transcript (gave up)`. |
+| `signals_reprocessed_at` | external process (optional) | UTC ISO stamp of the last resubmit. Signals does not use it. |
+| `signals_resubmit_attempts` | external process only | Attempt counter. Signals never reads it for any decision and never writes it. |
+
+Pill priority on a grid card: `queued` wins over `no transcript`, which wins
+over the card's normal `collection_status` pill (`captured`, `partial`,
+`failed`). The queued state comes only from the frontmatter. There is no
+timer or expiry, so a note stays queued until the external process clears the
+flag, even if that takes hours.
+
+**What the write changes**
+
+Setting the flag edits the note text directly. It inserts one line
+`signals_resubmit: true` at the end of the frontmatter. If the key already
+exists, it changes the value on that key line instead. A key written in
+quotes (`"signals_resubmit"` or `'signals_resubmit'`) is recognised too. Every
+other byte stays as it was, including other properties, quoting, list style,
+line endings and the body. Lines inside a multi-line value of another key
+(quoted, block or flow) are never mistaken for the key.
+
+Before writing, Signals checks the result with Obsidian's YAML parser (YAML 1.2, the
+same rules Obsidian uses): the frontmatter must parse, and
+`signals_resubmit` must read as `true`. If the check fails, or the existing
+frontmatter does not parse, nothing is written and a notice says so. Signals
+also refuses, with the same notice, when:
+
+- the file starts with blank lines or spaces before `---` (Obsidian sees no
+  frontmatter there);
+- the frontmatter is a flow map (`{...}`) or a list at the root;
+- the key appears more than once at the top level;
+- the key's own value is a block scalar (`|`, `>`) or continues on later
+  indented lines.
+
+A nested `signals_resubmit` under another key is a different key. Signals
+adds a new top-level `signals_resubmit: true` and leaves the nested one as it
+was.
+
+`signals_resubmit: yes` and `on` are strings in YAML 1.2, not booleans, so
+they are not queued. Signals replaces them with `true`.
 
 ## Privacy
 
