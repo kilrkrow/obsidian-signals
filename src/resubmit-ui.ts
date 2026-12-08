@@ -73,7 +73,7 @@ function applyState(button: HTMLButtonElement, state: ButtonState): void {
   button.toggleClass("is-queued", state.queued);
 }
 
-function createBar(app: App, file: TFile): HTMLElement {
+function createBar(app: App, file: TFile, enabled: boolean): HTMLElement {
   const bar = document.createElement("div");
   bar.className = BAR_CLASS;
   bar.setAttribute("data-path", file.path);
@@ -83,7 +83,7 @@ function createBar(app: App, file: TFile): HTMLElement {
     if (button.disabled) return;
     void queueResubmit(app, file).then((outcome) => {
       new Notice(noticeFor(outcome));
-      refreshResubmitButtons(app, true);
+      refreshResubmitButtons(app, enabled);
     });
   });
   applyState(button, buttonState(cachedFrontmatter(app, file)));
@@ -133,7 +133,7 @@ export function refreshResubmitButtons(app: App, enabled: boolean): void {
     if (!spot) return;
     let bar = bars.find((candidate) => candidate.getAttribute("data-path") === file.path) ?? null;
     for (const extra of bars) if (extra !== bar) extra.remove();
-    if (!bar) bar = createBar(app, file);
+    if (!bar) bar = createBar(app, file, enabled);
     const anchor = spot.before === bar ? bar.nextSibling : spot.before;
     if (bar.parentElement !== spot.parent || bar.nextSibling !== anchor) {
       spot.parent.insertBefore(bar, anchor);
