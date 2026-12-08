@@ -25,8 +25,12 @@ export const BUTTON_LABEL_GAVE_UP = "No transcript (gave up)";
 
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 
-/** Backup copies an external process may leave next to a note: `<id>.prev.md`, `<id>.prev-<stamp>.md`. */
-const PREV_BACKUP = /\.prev[^/]*\.md$/i;
+/**
+ * Backup copies an external process may leave next to a note: exactly `<name>.prev.md` or
+ * `<name>.prev-<YYYY-MM-DD-HHMM>.md` (case-insensitive). `<name>` is not empty. Names such as
+ * `<id>.preview.md` or `x.prevx.md` are not backup copies.
+ */
+const PREV_BACKUP = /^(?!\.prev).+\.prev(?:-\d{4}-\d{2}-\d{2}-\d{4})?\.md$/i;
 
 export function basename(path: string): string {
   return path.replace(/^.*\//, "");
@@ -59,7 +63,12 @@ function scalar(value: unknown): string {
   return "";
 }
 
-/** Boolean `true` and the string `"true"` (any case) count as queued. Everything else does not. */
+/**
+ * Queued means the value is the boolean `true`, or the string `"true"` (any case, so a quoted
+ * `"true"` / `'true'` counts). This follows YAML 1.2 / Obsidian: unquoted `yes` and `on` are
+ * strings, not booleans. Everything else (missing, `false`, `"false"`, `yes`, `on`) is not
+ * queued. The write check (`flagValueIsTrue`) uses this same rule.
+ */
 export function isResubmitFlagged(frontmatter: Frontmatter): boolean {
   if (!frontmatter) return false;
   const value = frontmatter[RESUBMIT_KEY];
@@ -158,7 +167,6 @@ export function frontmatterRange(text: string): FrontmatterRange {
   return { exists: true, from: start, to: close.index };
 }
 
-const KEY_LINE = /^signals_resubmit[ \t]*:(.*)$/;
 const BLOCK_SCALAR = /^[|>][+-]?\d*[ \t]*(#.*)?$/;
 
 /**
@@ -183,58 +191,179 @@ export interface FlagResult {
 }
 
 /**
- * Returns `text` with top-level `signals_resubmit: true` in its frontmatter, changing as few
- * bytes as possible: one inserted line, or the value on the existing key line. Every other
- * byte (other properties, quoting, list style, line endings, body) is kept as is.
- *
- * It skips (returns the input) when the key is nested, repeated, or uses a block scalar,
- * because a line edit could then produce invalid or ambiguous YAML. Lines that continue a
- * multi-line value are not treated as keys. `multilineContinuationLines` marks lines that continue a multi-line YAML value (block scalars `|`/`>` and quoted
- * scalars that span lines), so text inside a value is never mistaken for a key.
+ * A mapping key at the start of a line: double-quoted, single-quoted or plain.
+ * Group 1: double-quoted content, group 2: single-quoted content, group 3: plain key,
+ * group 4: raw value after the colon.
  */
-function scanMultilineValues(lines: string[]): { continuation: boolean[]; unbalanced: boolean } {
-  const result = new Array<boolean>(lines.length).fill(false);
+const KEY_AT_LINE =
+  /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^\s"'#?:,\[\]{}&*!|>%@`-][^:]*?|[^\s"'#?:,\[\]{}&*!|>%@`-]))[ \t]*:(?:[ \t]+(.*?))?[ \t]*$/;
+
+interface KeyEntry {
+  key: string;
+  line: number;
+  indent: number;
+  /** Raw value text on the key line (after the colon), trimmed. */
+  value: string;
+  /** The value continues on later indented lines (plain, quoted, block or flow). */
+  spansLines: boolean;
+}
+
+interface Analysis {
+  top: KeyEntry[];
+  /** Not a plain block mapping of simple keys: root flow collection, root sequence, explicit keys, unbalanced quotes or brackets. */
+  unsupported: boolean;
+}
+
+function decodeKey(m: RegExpExecArray): string {
+  if (m[1] !== undefined) {
+    try {
+      return JSON.parse(`"${m[1]}"`) as string;
+    } catch {
+      return m[1];
+    }
+  }
+  if (m[2] !== undefined) return m[2].replace(/''/g, "'");
+  return (m[3] ?? "").trim();
+}
+
+function stripEnding(line: string): string {
+  return line.replace(/\r?\n$/, "");
+}
+
+function indentOf(text: string): number {
+  return /^[ \t]*/.exec(text)?.[0].length ?? 0;
+}
+
+/**
+ * Splits frontmatter lines into top-level mapping entries. Lines that continue a multi-line
+ * value (block scalars, quoted scalars, flow collections and plain scalars that run on over
+ * indented lines) are attached to the entry above and never read as keys. `unsupported` is set
+ * for frontmatter the line edit does not understand, so the writer can refuse instead of
+ * guessing.
+ */
+function analyzeFrontmatter(lines: string[]): Analysis {
+  const top: KeyEntry[] = [];
+  let unsupported = false;
+
   let blockIndent: number | null = null;
   let quote: '"' | "'" | null = null;
   let flowDepth = 0;
-  lines.forEach((line, index) => {
-    const text = line.replace(/\r?\n$/, "");
+  let open: KeyEntry | null = null; // entry that later indented lines may belong to
+
+  const attach = (index: number, entry: KeyEntry | null) => {
+    // `index` continues the value of `entry`.
+    if (entry) {
+      entry.spansLines = true;
+    }
+  };
+
+  lines.forEach((raw, index) => {
+    const text = stripEnding(raw);
+    const trimmed = text.trim();
+
     if (quote) {
-      result[index] = true;
+      attach(index, open);
       const closed = quoteClosedAt(text, quote, 0);
       if (closed >= 0) {
         quote = null;
-        flowDepth += flowDelta(text, closed);
+        const scan = scanFlowAndQuotes(text, closed);
+        flowDepth += scan.delta;
+        quote = scan.quote;
       }
       return;
     }
-    const indent = /^[ \t]*/.exec(text)?.[0].length ?? 0;
+    const indent = indentOf(text);
     if (blockIndent !== null) {
-      if (text.trim() === "" || indent > blockIndent) {
-        result[index] = true;
+      if (trimmed === "" || indent > blockIndent) {
+        attach(index, open);
         return;
       }
       blockIndent = null;
     }
     if (flowDepth > 0) {
-      result[index] = true;
+      attach(index, open);
       const scan = scanFlowAndQuotes(text, 0);
+      flowDepth += scan.delta;
+      quote = scan.quote;
+      if (flowDepth < 0) unsupported = true;
+      return;
+    }
+    if (trimmed === "" || /^#/.test(trimmed)) {
+      // Blank and comment lines stay with the entry above until a later line decides.
+      return;
+    }
+    if (trimmed === "---" || trimmed === "...") {
+      unsupported = true; // document markers inside frontmatter
+      return;
+    }
+
+    if (indent === 0 && (trimmed.startsWith("{") || trimmed.startsWith("["))) {
+      unsupported = true; // root flow collection
+      return;
+    }
+    if (/^-(?:[ \t]|$)/.test(trimmed)) {
+      if (indent === 0 && top.length === 0) unsupported = true; // root sequence
+      else attach(index, open); // sequence value of the entry above
+      return;
+    }
+    if (/^\?(?:[ \t]|$)/.test(trimmed) || trimmed.startsWith("%")) {
+      unsupported = true;
+      return;
+    }
+
+    const m = KEY_AT_LINE.exec(text.slice(indent));
+    if (!m) {
+      unsupported = true; // a line that is not a key and not a continuation
+      return;
+    }
+    // A plain key containing ": " (e.g. `id: a: b`) is invalid YAML.
+    if (m[3] !== undefined && /:(?:[ \t]|$)/.test(m[3])) unsupported = true;
+    const key = decodeKey(m);
+    if (indent > 0) {
+      // An indented mapping under the entry above.
+      // If the entry above had a non-empty plain scalar, an indented line continues it; but a
+      // nested mapping is also indented. Either way the entry above spans lines.
+      if (open && open.indent < indent) {
+        open.spansLines = true;
+      }
+      const nested: KeyEntry = { key, line: index, indent, value: (m[4] ?? "").trim(), spansLines: false };
+      open = nested;
+      const v = nested.value;
+      if (BLOCK_SCALAR.test(v)) {
+        blockIndent = indent;
+        return;
+      }
+      const scan = scanFlowAndQuotes(text, indent + keyTokenLength(text, indent) + 1);
       flowDepth += scan.delta;
       quote = scan.quote;
       return;
     }
-    const kv = /^(?:- )?[^:#][^:]*:(?:[ \t]+(.*))?$/.exec(text);
-    const value = kv?.[1]?.trim() ?? "";
-    if (/^[|>][+-]?\d*[ \t]*(#.*)?$/.test(value)) {
+
+    const entry: KeyEntry = { key, line: index, indent, value: (m[4] ?? "").trim(), spansLines: false };
+    top.push(entry);
+    open = entry;
+    if (BLOCK_SCALAR.test(entry.value)) {
       blockIndent = indent;
       return;
     }
-    const colon = kv ? text.indexOf(":", text.search(/\S/)) : -1;
-    const scan = scanFlowAndQuotes(text, colon >= 0 ? colon + 1 : text.search(/\S/));
+    const scan = scanFlowAndQuotes(text, indent + keyTokenLength(text, indent) + 1);
     flowDepth += scan.delta;
     quote = scan.quote;
   });
-  return { continuation: result, unbalanced: quote !== null || flowDepth > 0 };
+  if (quote !== null || flowDepth !== 0) unsupported = true;
+  return { top, unsupported };
+}
+
+/** Length of the key token (including quotes) that starts at `indent`. */
+function keyTokenLength(text: string, indent: number): number {
+  const rest = text.slice(indent);
+  const q = rest[0];
+  if (q === '"' || q === "'") {
+    const closed = quoteClosedAt(rest, q, 1);
+    return closed < 0 ? rest.length : closed;
+  }
+  const colon = rest.search(/:(?:[ \t]|$)/);
+  return colon < 0 ? rest.length : colon;
 }
 
 /** Tracks `[`/`{` depth outside quotes from `from`; returns the open quote at end of line, if any. */
@@ -257,9 +386,6 @@ function scanFlowAndQuotes(text: string, from: number): { delta: number; quote: 
   return { delta, quote: null };
 }
 
-function flowDelta(text: string, from: number): number {
-  return scanFlowAndQuotes(text, from).delta;
-}
 
 function quoteClosedAt(text: string, quote: '"' | "'", from: number): number {
   for (let i = from; i < text.length; i++) {
@@ -279,15 +405,80 @@ function quoteClosedAt(text: string, quote: '"' | "'", from: number): number {
   return -1;
 }
 
-export function setResubmitFlag(text: string): FlagResult {
+/**
+ * True when a flag value written on its key line reads as queued, with the same rule as
+ * `isResubmitFlagged`: unquoted `true` / `True` / `TRUE` (YAML 1.2 booleans) or a quoted
+ * string `"true"` / `'true'` (any case). `yes`, `on`, `false` and anything else are not queued.
+ */
+function flagValueIsTrue(rawValue: string): boolean {
+  const value = stripComment(rawValue).trim();
+  if (value === "true" || value === "True" || value === "TRUE") return true;
+  const quoted = /^"([^"]*)"$/.exec(value) ?? /^'((?:[^']|'')*)'$/.exec(value);
+  if (quoted) return quoted[1].replace(/''/g, "'").trim().toLowerCase() === "true";
+  return false;
+}
+
+/** Removes a trailing ` # comment` from a raw value (a `#` inside quotes is kept). */
+function stripComment(rawValue: string): string {
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < rawValue.length; i++) {
+    const ch = rawValue[i];
+    if (quote) {
+      if (quote === '"' && ch === "\\") i++;
+      else if (ch === quote) {
+        if (quote === "'" && rawValue[i + 1] === "'") i++;
+        else quote = null;
+      }
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && rawValue.slice(0, i).trim() === "") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "#" && i > 0 && /\s/.test(rawValue[i - 1])) return rawValue.slice(0, i);
+  }
+  return rawValue;
+}
+
+/**
+ * True when the value on the key line can be replaced by `true`: it is a single-line scalar
+ * (plain, quoted, anchored, or a flow collection closed on the same line). Block scalar
+ * indicators (`|`, `>`) are refused because their content is on later lines.
+ */
+function isReplaceableScalar(value: string): boolean {
+  const v = stripComment(value).trim();
+  if (BLOCK_SCALAR.test(v)) return false;
+  if (v.startsWith("|") || v.startsWith(">")) return false;
+  return true;
+}
+
+/**
+ * Returns `text` with top-level `signals_resubmit: true` in its frontmatter, changing as few
+ * bytes as possible: one inserted line, or the value on the existing key line (quoted keys
+ * `"signals_resubmit"` / `'signals_resubmit'` included). Every other byte (other properties,
+ * quoting, list style, line endings, body) is kept as is.
+ *
+ * It refuses (returns the input, `edit: "skipped"`) when a line edit could produce invalid or
+ * ambiguous YAML or a wrong "queued" result:
+ * - the file starts with blank lines or spaces before `---` (Obsidian sees no frontmatter there);
+ * - the frontmatter is a root flow collection (`{...}`) or root sequence, or has unbalanced
+ *   quotes or brackets;
+ * - the key is nested or appears more than once;
+ * - the key's value is a block scalar, a flow collection, or a scalar that continues on later
+ *   indented lines.
+ * The caller verifies the result (see `verifyFlaggedText`) before it is returned.
+ */
+function editResubmitFlag(text: string): FlagResult {
   const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
   const body = text.slice(bom.length);
   const range = frontmatterRange(body);
   const fileEol = /\r\n/.test(body) && !/(^|[^\r])\n/.test(body) ? "\r\n" : "\n";
 
   if (!range.exists) {
-    // A leading `---` that never closes is ambiguous; do not guess.
-    if (/^---[ \t]*(\r?\n|$)/.test(body)) return { text, edit: "skipped" };
+    // No frontmatter as Obsidian sees it. Adding a block is only safe when the note does not
+    // already start with something that looks like frontmatter (blank lines or spaces before
+    // `---`, `---` with trailing spaces, or an opening `---` that never closes).
+    if (/^[ \t\r\n]*---/.test(body)) return { text, edit: "skipped" };
     return { text: `${bom}---${fileEol}${RESUBMIT_KEY}: true${fileEol}---${fileEol}${body}`, edit: "added" };
   }
 
@@ -295,37 +486,28 @@ export function setResubmitFlag(text: string): FlagResult {
   const eol = block.includes("\r\n") || body.slice(0, range.from).includes("\r\n") ? "\r\n" : "\n";
   const lines = block.split(/(?<=\n)/); // keep each line's ending
 
-  const topLevel: number[] = [];
-  let nested = false;
-  const { continuation: multiline, unbalanced } = scanMultilineValues(lines);
-  if (unbalanced) return { text, edit: "skipped" }; // frontmatter not understood; do not guess
-  lines.forEach((line, index) => {
-    if (multiline[index]) return; // inside a multi-line value: not a key
-    if (/^signals_resubmit[ \t]*:/.test(line)) topLevel.push(index);
-    else if (/^[ \t]+signals_resubmit[ \t]*:/.test(line)) nested = true;
-  });
-  if (topLevel.length > 1 || (topLevel.length === 0 && nested)) return { text, edit: "skipped" };
+  const analysis = analyzeFrontmatter(lines);
+  if (analysis.unsupported) return { text, edit: "skipped" };
+  const flagEntries = analysis.top.filter((entry) => entry.key === RESUBMIT_KEY);
+  if (flagEntries.length > 1) return { text, edit: "skipped" };
+  // A nested `signals_resubmit` under another key is a different key; a new top-level flag is fine.
 
-  if (topLevel.length === 1) {
-    const index = topLevel[0];
-    const line = lines[index];
-    const match = KEY_LINE.exec(line.replace(/\r?\n$/, ""));
-    if (!match) return { text, edit: "skipped" };
-    const rawValue = match[1];
-    if (BLOCK_SCALAR.test(rawValue.trim())) return { text, edit: "skipped" };
-    if (multiline[index + 1]) return { text, edit: "skipped" }; // quoted value spans lines
-    // A following indented line means a multi-line value.
-    const next = lines[index + 1];
-    if (next !== undefined && /^[ \t]+\S/.test(next) && rawValue.trim().replace(/#.*$/, "") === "") {
-      return { text, edit: "skipped" };
-    }
-    if (lineIsFlagged(rawValue)) return { text, edit: "unchanged" };
+  if (flagEntries.length === 1) {
+    const entry = flagEntries[0];
+    if (entry.spansLines) return { text, edit: "skipped" }; // value continues on later lines
+    if (!isReplaceableScalar(entry.value)) return { text, edit: "skipped" };
+    if (flagValueIsTrue(entry.value)) return { text, edit: "unchanged" };
+    const line = lines[entry.line];
     const ending = /\r\n$/.test(line) ? "\r\n" : /\n$/.test(line) ? "\n" : "";
-    const commentMatch = /\s+#.*$/.exec(rawValue);
-    const comment = commentMatch ? commentMatch[0] : "";
-    const leading = /^[ \t]*/.exec(rawValue)?.[0] ?? "";
-    const keyText = line.slice(0, line.length - rawValue.length - ending.length);
-    lines[index] = `${keyText}${leading === "" ? " " : leading}true${comment}${ending}`;
+    const content = line.slice(0, line.length - ending.length);
+    const colon = keyColonIndex(content);
+    if (colon < 0) return { text, edit: "skipped" };
+    const afterColon = content.slice(colon + 1);
+    const leading = /^[ \t]*/.exec(afterColon)?.[0] ?? "";
+    const rest = afterColon.slice(leading.length);
+    const valueEnd = stripComment(rest).replace(/[ \t]+$/, "").length;
+    const tail = rest.slice(valueEnd); // whitespace before a comment, plus the comment
+    lines[entry.line] = `${content.slice(0, colon + 1)}${leading === "" ? " " : leading}true${tail}${ending}`;
     return { text: bom + body.slice(0, range.from) + lines.join("") + body.slice(range.to), edit: "updated" };
   }
 
@@ -334,4 +516,78 @@ export function setResubmitFlag(text: string): FlagResult {
   const before = body.slice(0, range.to);
   if (before.length > 0 && !before.endsWith("\n")) insert = `${eol}${insert}`;
   return { text: bom + before + insert + body.slice(range.to), edit: "added" };
+}
+
+/** Index of the `:` that ends the key token on a key line. */
+function keyColonIndex(content: string): number {
+  const indent = indentOf(content);
+  const len = keyTokenLength(content, indent);
+  const idx = content.indexOf(":", indent + len);
+  return idx;
+}
+
+/**
+ * Sets top-level `signals_resubmit: true` with a minimal line edit, then verifies the result
+ * (`verifyFlaggedText`). If the edit changed the text but the result is not a frontmatter that
+ * reads as queued, the original text is returned with `edit: "skipped"` (rollback), so the
+ * plugin never reports "Queued" for a note that is not queued.
+ */
+export function setResubmitFlag(text: string): FlagResult {
+  const result = editResubmitFlag(text);
+  if (result.edit === "skipped") return result;
+  if (!originalFrontmatterOk(text)) return { text, edit: "skipped" };
+  if (!verifyFlaggedText(result.text)) return { text, edit: "skipped" };
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Post-edit verification
+// ---------------------------------------------------------------------------
+
+export interface FrontmatterParse {
+  /** True when the frontmatter is valid YAML and a mapping (an empty block counts as {}). */
+  ok: boolean;
+  value: Record<string, unknown>;
+}
+
+/** A YAML parser with Obsidian semantics (YAML 1.2, duplicate keys are errors). */
+export type YamlParser = (yaml: string) => FrontmatterParse;
+
+/**
+ * The parser used to check the note before and after an edit. The plugin sets Obsidian's
+ * `parseYaml` (see resubmit-ui.ts). Without one, only the line analysis is used.
+ */
+let yamlParser: YamlParser | null = null;
+
+export function setYamlParser(parser: YamlParser | null): void {
+  yamlParser = parser;
+}
+
+/**
+ * True when the note has a frontmatter block that parses (when a YAML parser is set) and reads
+ * as queued under the same rule as the readers (`isResubmitFlagged`), with exactly one top-level
+ * `signals_resubmit` key whose value does not continue on later lines.
+ */
+export function verifyFlaggedText(text: string): boolean {
+  const body = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  const range = frontmatterRange(body);
+  if (!range.exists) return false;
+  const block = body.slice(range.from, range.to);
+  const analysis = analyzeFrontmatter(block.split(/(?<=\n)/));
+  if (analysis.unsupported) return false;
+  const flags = analysis.top.filter((entry) => entry.key === RESUBMIT_KEY);
+  if (flags.length !== 1 || flags[0].spansLines) return false;
+  if (yamlParser) {
+    const parsed = yamlParser(block);
+    return parsed.ok && isResubmitFlagged(parsed.value);
+  }
+  return flagValueIsTrue(flags[0].value);
+}
+
+/** True when the note's existing frontmatter parses as a YAML mapping (always true without a parser). */
+function originalFrontmatterOk(text: string): boolean {
+  const body = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  const range = frontmatterRange(body);
+  if (!range.exists || !yamlParser) return true;
+  return yamlParser(body.slice(range.from, range.to)).ok;
 }

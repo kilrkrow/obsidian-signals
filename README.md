@@ -96,8 +96,11 @@ external process.
 **Signals YouTube note**: a markdown note whose `id` frontmatter field is an
 11-character YouTube id, or, when there is no `id`, whose file name is one.
 The `type` field is not checked. Backup copies named `<id>.prev.md` or
-`<id>.prev-<stamp>.md` are never treated as Signals YouTube notes and are not
-listed in the Signals pane grid.
+`<id>.prev-<YYYY-MM-DD-HHMM>.md` are never treated as Signals YouTube notes and are not
+listed in the Signals pane grid. Only these two exact forms count as backup
+copies (`<id>.preview.md` is a normal note). Prev copies are always hidden
+from the grid, the badge, the command and the button, even when the resubmit
+feature is off.
 
 **Frontmatter contract**
 
@@ -116,15 +119,33 @@ flag, even if that takes hours.
 
 **What the write changes**
 
-Setting the flag edits the note text directly: it inserts one line
-`signals_resubmit: true` at the end of the frontmatter, or changes the value
-on an existing `signals_resubmit` line. Every other byte stays as it was,
-including other properties, quoting, list style, line endings and the body.
-Lines inside a multi-line value (quoted, block or flow) are never mistaken
-for the key. If the edit could be ambiguous, Signals does not write and shows
-a notice: the key appears more than once or only nested, uses a block scalar,
-has a value that spans lines, or the frontmatter has unbalanced quotes or
-brackets.
+Setting the flag edits the note text directly. It inserts one line
+`signals_resubmit: true` at the end of the frontmatter. If the key already
+exists, it changes the value on that key line instead. A key written in
+quotes (`"signals_resubmit"` or `'signals_resubmit'`) is recognised too. Every
+other byte stays as it was, including other properties, quoting, list style,
+line endings and the body. Lines inside a multi-line value of another key
+(quoted, block or flow) are never mistaken for the key.
+
+Before writing, Signals checks the result with Obsidian's YAML parser (YAML 1.2, the
+same rules Obsidian uses): the frontmatter must parse, and
+`signals_resubmit` must read as `true`. If the check fails, or the existing
+frontmatter does not parse, nothing is written and a notice says so. Signals
+also refuses, with the same notice, when:
+
+- the file starts with blank lines or spaces before `---` (Obsidian sees no
+  frontmatter there);
+- the frontmatter is a flow map (`{...}`) or a list at the root;
+- the key appears more than once at the top level;
+- the key's own value is a block scalar (`|`, `>`) or continues on later
+  indented lines.
+
+A nested `signals_resubmit` under another key is a different key. Signals
+adds a new top-level `signals_resubmit: true` and leaves the nested one as it
+was.
+
+`signals_resubmit: yes` and `on` are strings in YAML 1.2, not booleans, so
+they are not queued. Signals replaces them with `true`.
 
 ## Privacy
 

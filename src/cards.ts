@@ -31,6 +31,9 @@ export function parseFrontmatter(text: string): Record<string, string> {
       } catch {
         /* keep the raw scalar */
       }
+    } else if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+      // Single-quoted YAML scalar: '' is an escaped quote.
+      value = value.slice(1, -1).replace(/''/g, "'");
     }
     out[match[1]] = value;
   }

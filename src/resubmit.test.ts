@@ -238,10 +238,21 @@ test("write: an already queued note is left byte-identical", () => {
   assert.equal(result.text, before);
 });
 
-test("write: string 'TRUE', 'yes' and quoted 'true' are already queued, no duplicate key", () => {
-  for (const value of ["TRUE", "yes", '"true"', "'True'"]) {
+test("write: unquoted TRUE and quoted 'true' are already queued, no duplicate key", () => {
+  for (const value of ["TRUE", "True", '"true"', "'True'"]) {
     const before = `---\nid: 4z2i6UsQG1k\nsignals_resubmit: ${value}\n---\nbody\n`;
-    assert.equal(setResubmitFlag(before).text, before, value);
+    const result = setResubmitFlag(before);
+    assert.equal(result.edit, "unchanged", value);
+    assert.equal(result.text, before, value);
+  }
+});
+
+test("write: YAML 1.1 spellings 'yes' and 'on' are strings in YAML 1.2, so they are replaced by true", () => {
+  for (const value of ["yes", "on"]) {
+    const before = `---\nid: 4z2i6UsQG1k\nsignals_resubmit: ${value}\n---\nbody\n`;
+    const result = setResubmitFlag(before);
+    assert.equal(result.edit, "updated", value);
+    assert.equal(result.text, "---\nid: 4z2i6UsQG1k\nsignals_resubmit: true\n---\nbody\n", value);
   }
 });
 
@@ -257,7 +268,6 @@ test("write: a note without frontmatter gets a new block; CRLF files get CRLF", 
 
 test("write: ambiguous YAML (nested or repeated key, unclosed block) is skipped unchanged", () => {
   for (const before of [
-    "---\nid: x\nfoo:\n  signals_resubmit: false\n---\n",
     "---\nid: x\nsignals_resubmit: false\nsignals_resubmit: false\n---\n",
     "---\nid: x\nno closing fence\n",
   ]) {
@@ -287,10 +297,13 @@ test("button: labels for idle, queued and optional gave-up status; queued wins",
   assert.equal(buttonState({ signals_resubmit: true, signals_status: "no-transcript-final" }).label, "Queued...");
 });
 
-test("prev: the glob *.prev*.md is matched, including both backup name forms; 'preview' without a dot is not", () => {
+test("prev: exactly <name>.prev.md and <name>.prev-<YYYY-MM-DD-HHMM>.md are backup copies", () => {
   assert.equal(isPrevBackup("Notes/YouTube/4z2i6UsQG1k.prev.md"), true);
   assert.equal(isPrevBackup("Notes/YouTube/4z2i6UsQG1k.prev-2026-12-07-1600.md"), true);
-  assert.equal(isPrevBackup("Notes/YouTube/4z2i6UsQG1k.prev-anything.md"), true);
+  assert.equal(isPrevBackup("Notes/YouTube/4z2i6UsQG1k.prev-anything.md"), false);
+  for (const name of ["x.prevx.md", "4z2i6UsQG1k.preview.md", "4z2i6UsQG1k.prev2.md", "4z2i6UsQG1k.prev-.md", "notes.prev.backup.md", ".prev.md", "prev.md"]) {
+    assert.equal(isPrevBackup(`Notes/YouTube/${name}`), false, name);
+  }
   assert.equal(isPrevBackup("Notes/YouTube/preview.md"), false);
   assert.equal(isPrevBackup("Notes/prev/4z2i6UsQG1k.md"), false);
 });
@@ -324,4 +337,58 @@ test("write: multi-line quoted and flow values are handled, and the key's own mu
   const r4 = setResubmitFlag(crlfBlock);
   assert.equal(r4.edit, "added");
   assert.equal(r4.text, "---\r\nnotes: |\r\n  signals_resubmit: false\r\nid: a\r\nsignals_resubmit: true\r\n---\r\n");
+});
+
+// --- Fix round 4 (critic L1, L2, L3, N3, N4) ----------------------------------
+
+test("L1: a quoted key is recognised and replaced, not duplicated", () => {
+  for (const key of ['"signals_resubmit"', "'signals_resubmit'"]) {
+    const before = `---\nid: 4z2i6UsQG1k\n${key}: false\n---\n`;
+    const result = setResubmitFlag(before);
+    assert.equal(result.edit, "updated", key);
+    assert.equal(result.text, `---\nid: 4z2i6UsQG1k\n${key}: true\n---\n`, key);
+    const queued = `---\n${key}: true\nid: a\n---\n`;
+    assert.equal(setResubmitFlag(queued).edit, "unchanged", key);
+  }
+  const mixed = "---\n'signals_resubmit': false\nsignals_resubmit: false\n---\n";
+  assert.equal(setResubmitFlag(mixed).edit, "skipped");
+});
+
+test("L1: a flow-map frontmatter is refused and left unchanged", () => {
+  for (const before of ["---\n{id: a, signals_resubmit: false}\n---\n", "---\n{\n  id: a\n}\n---\n"]) {
+    const result = setResubmitFlag(before);
+    assert.equal(result.edit, "skipped");
+    assert.equal(result.text, before);
+  }
+});
+
+test("L2: a plain flag value that continues on indented lines is refused, never reported queued", () => {
+  for (const before of [
+    "---\nid: 4z2i6UsQG1k\nsignals_resubmit: false\n  continued\n---\n",
+    "---\nid: 4z2i6UsQG1k\nsignals_resubmit: true\n  continued\n---\n",
+    "---\nnotes: first line\nsignals_resubmit: false\n  ]\n---\n",
+  ]) {
+    const result = setResubmitFlag(before);
+    assert.equal(result.edit, "skipped");
+    assert.equal(result.text, before);
+  }
+});
+
+test("N4: blank lines or spaces before the opening --- are refused (Obsidian sees no frontmatter)", () => {
+  for (const before of [
+    "\n---\nid: 4z2i6UsQG1k\ntitle: t\n---\nbody\n",
+    "\r\n---\r\nid: 4z2i6UsQG1k\r\n---\r\n",
+    "  ---\nid: a\n---\n",
+    "--- \nid: a\n---\n",
+  ]) {
+    const result = setResubmitFlag(before);
+    assert.equal(result.edit, "skipped", JSON.stringify(before));
+    assert.equal(result.text, before);
+  }
+});
+
+test("N3: the grid parser reads single-quoted 'true' like the note button", () => {
+  const card = cardFromNote("Machine/Reference/YouTube/4z2i6UsQG1k.md", "---\nid: 4z2i6UsQG1k\nsignals_resubmit: 'true'\n---\n");
+  assert.equal(card.resubmit, true);
+  assert.equal(choosePill({ signals_resubmit: card.resubmit }, true).kind, "queued");
 });

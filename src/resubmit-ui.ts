@@ -1,12 +1,37 @@
-import { MarkdownView, Notice, TFile, type App } from "obsidian";
+import { MarkdownView, Notice, parseYaml, TFile, type App } from "obsidian";
 import {
   BUTTON_LABEL_IDLE,
   buttonState,
   isPrevBackup,
   isSignalsYoutubeNote,
   setResubmitFlag,
+  setYamlParser,
   type ButtonState,
+  type FrontmatterParse,
 } from "./resubmit";
+
+/**
+ * Uses Obsidian's own YAML parser (`parseYaml`, the `yaml` package with YAML 1.2 semantics) to
+ * check the frontmatter before and after a flag edit. If this Obsidian build has no `parseYaml`,
+ * the line analysis alone is used.
+ */
+export function installObsidianYamlParser(): void {
+  const parser = parseYaml as typeof parseYaml | undefined;
+  if (typeof parser !== "function") {
+    setYamlParser(null);
+    return;
+  }
+  setYamlParser((yaml: string): FrontmatterParse => {
+    try {
+      const value: unknown = parser(yaml);
+      if (value === null || value === undefined) return { ok: true, value: {} };
+      if (typeof value !== "object" || Array.isArray(value)) return { ok: false, value: {} };
+      return { ok: true, value: value as Record<string, unknown> };
+    } catch {
+      return { ok: false, value: {} };
+    }
+  });
+}
 
 export const BAR_CLASS = "signals-resubmit-bar";
 export const BUTTON_CLASS = "signals-resubmit-button";

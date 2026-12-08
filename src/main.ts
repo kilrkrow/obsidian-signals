@@ -7,6 +7,7 @@ import {
   NOTICE_DISABLED,
   noticeFor,
   queueResubmit,
+  installObsidianYamlParser,
   refreshResubmitButtons,
   removeAllResubmitButtons,
 } from "./resubmit-ui";
@@ -18,6 +19,7 @@ export default class SignalsPlugin extends Plugin {
 
   async onload(): Promise<void> {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    installObsidianYamlParser();
     this.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new SignalsView(leaf, this));
     this.addRibbonIcon("radio", "Signals", () => {
       void this.activate();
