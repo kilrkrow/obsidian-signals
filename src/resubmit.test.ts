@@ -287,3 +287,34 @@ test("prev: the glob *.prev*.md is matched, including both backup name forms; 'p
   assert.equal(isPrevBackup("Notes/YouTube/preview.md"), false);
   assert.equal(isPrevBackup("Notes/prev/4z2i6UsQG1k.md"), false);
 });
+
+test("write: text inside a multi-line value is never treated as the key", () => {
+  const quoted = '---\ndescription: "line one\nsignals_resubmit: false\nline three"\nid: 4z2i6UsQG1k\n---\nbody\n';
+  const r1 = setResubmitFlag(quoted);
+  assert.equal(r1.edit, "added");
+  assert.ok(r1.text.includes("signals_resubmit: false\nline three"), "value text untouched");
+  assert.ok(r1.text.includes('id: 4z2i6UsQG1k\nsignals_resubmit: true\n---'));
+  const block = "---\nnotes: |\n  signals_resubmit: false\nid: 4z2i6UsQG1k\n---\n";
+  const r2 = setResubmitFlag(block);
+  assert.equal(r2.edit, "added");
+  assert.ok(r2.text.includes("  signals_resubmit: false\nid: 4z2i6UsQG1k\nsignals_resubmit: true\n---"));
+});
+
+test("write: multi-line quoted and flow values are handled, and the key's own multi-line value is left alone", () => {
+  const indented = '---\ndescription: "line one\n  signals_resubmit: false\n  line three"\nid: 4z2i6UsQG1k\n---\n';
+  const r1 = setResubmitFlag(indented);
+  assert.equal(r1.edit, "added");
+  assert.equal(r1.text, '---\ndescription: "line one\n  signals_resubmit: false\n  line three"\nid: 4z2i6UsQG1k\nsignals_resubmit: true\n---\n');
+  const flow = "---\nmeta: {a: 1,\n  signals_resubmit: false}\nid: a\n---\n";
+  const r2 = setResubmitFlag(flow);
+  assert.equal(r2.edit, "added");
+  assert.equal(r2.text, "---\nmeta: {a: 1,\n  signals_resubmit: false}\nid: a\nsignals_resubmit: true\n---\n");
+  const own = '---\nsignals_resubmit: "false\n  x"\nid: a\n---\n';
+  const r3 = setResubmitFlag(own);
+  assert.equal(r3.edit, "skipped");
+  assert.equal(r3.text, own);
+  const crlfBlock = "---\r\nnotes: |\r\n  signals_resubmit: false\r\nid: a\r\n---\r\n";
+  const r4 = setResubmitFlag(crlfBlock);
+  assert.equal(r4.edit, "added");
+  assert.equal(r4.text, "---\r\nnotes: |\r\n  signals_resubmit: false\r\nid: a\r\nsignals_resubmit: true\r\n---\r\n");
+});

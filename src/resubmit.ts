@@ -188,8 +188,97 @@ export interface FlagResult {
  * byte (other properties, quoting, list style, line endings, body) is kept as is.
  *
  * It skips (returns the input) when the key is nested, repeated, or uses a block scalar,
- * because a line edit could then produce invalid or ambiguous YAML.
+ * because a line edit could then produce invalid or ambiguous YAML. Lines that continue a
+ * multi-line value are not treated as keys. `multilineContinuationLines` marks lines that continue a multi-line YAML value (block scalars `|`/`>` and quoted
+ * scalars that span lines), so text inside a value is never mistaken for a key.
  */
+function scanMultilineValues(lines: string[]): { continuation: boolean[]; unbalanced: boolean } {
+  const result = new Array<boolean>(lines.length).fill(false);
+  let blockIndent: number | null = null;
+  let quote: '"' | "'" | null = null;
+  let flowDepth = 0;
+  lines.forEach((line, index) => {
+    const text = line.replace(/\r?\n$/, "");
+    if (quote) {
+      result[index] = true;
+      const closed = quoteClosedAt(text, quote, 0);
+      if (closed >= 0) {
+        quote = null;
+        flowDepth += flowDelta(text, closed);
+      }
+      return;
+    }
+    const indent = /^[ \t]*/.exec(text)?.[0].length ?? 0;
+    if (blockIndent !== null) {
+      if (text.trim() === "" || indent > blockIndent) {
+        result[index] = true;
+        return;
+      }
+      blockIndent = null;
+    }
+    if (flowDepth > 0) {
+      result[index] = true;
+      const scan = scanFlowAndQuotes(text, 0);
+      flowDepth += scan.delta;
+      quote = scan.quote;
+      return;
+    }
+    const kv = /^(?:- )?[^:#][^:]*:(?:[ \t]+(.*))?$/.exec(text);
+    const value = kv?.[1]?.trim() ?? "";
+    if (/^[|>][+-]?\d*[ \t]*(#.*)?$/.test(value)) {
+      blockIndent = indent;
+      return;
+    }
+    const colon = kv ? text.indexOf(":", text.search(/\S/)) : -1;
+    const scan = scanFlowAndQuotes(text, colon >= 0 ? colon + 1 : text.search(/\S/));
+    flowDepth += scan.delta;
+    quote = scan.quote;
+  });
+  return { continuation: result, unbalanced: quote !== null || flowDepth > 0 };
+}
+
+/** Tracks `[`/`{` depth outside quotes from `from`; returns the open quote at end of line, if any. */
+function scanFlowAndQuotes(text: string, from: number): { delta: number; quote: '"' | "'" | null } {
+  let delta = 0;
+  let i = Math.max(from, 0);
+  while (i < text.length) {
+    const ch = text[i];
+    if ((ch === '"' || ch === "'") && (i === 0 || /[\s:\[{,]/.test(text[i - 1]))) {
+      const closed = quoteClosedAt(text, ch, i + 1);
+      if (closed < 0) return { delta, quote: ch };
+      i = closed;
+      continue;
+    }
+    if (ch === "#" && (i === 0 || /\s/.test(text[i - 1]))) break; // comment
+    if (ch === "[" || ch === "{") delta++;
+    if (ch === "]" || ch === "}") delta--;
+    i++;
+  }
+  return { delta, quote: null };
+}
+
+function flowDelta(text: string, from: number): number {
+  return scanFlowAndQuotes(text, from).delta;
+}
+
+function quoteClosedAt(text: string, quote: '"' | "'", from: number): number {
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === '"' && ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === quote) {
+      if (quote === "'" && text[i + 1] === "'") {
+        i++;
+        continue;
+      }
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
 export function setResubmitFlag(text: string): FlagResult {
   const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
   const body = text.slice(bom.length);
@@ -208,7 +297,10 @@ export function setResubmitFlag(text: string): FlagResult {
 
   const topLevel: number[] = [];
   let nested = false;
+  const { continuation: multiline, unbalanced } = scanMultilineValues(lines);
+  if (unbalanced) return { text, edit: "skipped" }; // frontmatter not understood; do not guess
   lines.forEach((line, index) => {
+    if (multiline[index]) return; // inside a multi-line value: not a key
     if (/^signals_resubmit[ \t]*:/.test(line)) topLevel.push(index);
     else if (/^[ \t]+signals_resubmit[ \t]*:/.test(line)) nested = true;
   });
@@ -221,6 +313,7 @@ export function setResubmitFlag(text: string): FlagResult {
     if (!match) return { text, edit: "skipped" };
     const rawValue = match[1];
     if (BLOCK_SCALAR.test(rawValue.trim())) return { text, edit: "skipped" };
+    if (multiline[index + 1]) return { text, edit: "skipped" }; // quoted value spans lines
     // A following indented line means a multi-line value.
     const next = lines[index + 1];
     if (next !== undefined && /^[ \t]+\S/.test(next) && rawValue.trim().replace(/#.*$/, "") === "") {
