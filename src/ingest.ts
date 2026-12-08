@@ -21,6 +21,10 @@ export interface SignalsSettings {
   resubmitEnabled: boolean;
   /** Vault folder the Signals pane grid lists. Used by the resubmit feature; default is the collector's folder. */
   notesFolder: string;
+  /** Optional webhook URL (https only). Empty = off. The webhook is sent only if the key is set too. */
+  resubmitWebhookUrl: string;
+  /** Optional webhook key, sent as `Authorization: Bearer <key>`. Empty = off. */
+  resubmitWebhookKey: string;
 }
 
 export const DEFAULT_SETTINGS: SignalsSettings = {
@@ -28,6 +32,8 @@ export const DEFAULT_SETTINGS: SignalsSettings = {
   cookiesBrowser: "firefox",
   repoRoot: "",
   resubmitEnabled: false,
+  resubmitWebhookUrl: "",
+  resubmitWebhookKey: "",
   notesFolder: DEFAULT_NOTES_FOLDER,
 };
 
