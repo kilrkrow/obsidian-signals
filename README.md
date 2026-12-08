@@ -120,8 +120,11 @@ Setting the flag edits the note text directly: it inserts one line
 `signals_resubmit: true` at the end of the frontmatter, or changes the value
 on an existing `signals_resubmit` line. Every other byte stays as it was,
 including other properties, quoting, list style, line endings and the body.
-If the key appears more than once or only nested, Signals does not write and
-shows a notice.
+Lines inside a multi-line value (quoted, block or flow) are never mistaken
+for the key. If the edit could be ambiguous, Signals does not write and shows
+a notice: the key appears more than once or only nested, uses a block scalar,
+has a value that spans lines, or the frontmatter has unbalanced quotes or
+brackets.
 
 ## Privacy
 
