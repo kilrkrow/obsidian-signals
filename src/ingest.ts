@@ -1,3 +1,5 @@
+import { DEFAULT_NOTES_FOLDER } from "./resubmit";
+
 import type { App } from "obsidian";
 import { spawn } from "child_process";
 import { existsSync } from "fs";
@@ -15,12 +17,18 @@ export interface SignalsSettings {
   pythonPath: string;
   cookiesBrowser: string;
   repoRoot: string;
+  /** Opt-in "Resubmit for AI summary" feature (command, note button, grid pills). Default off. */
+  resubmitEnabled: boolean;
+  /** Vault folder the Signals pane grid lists. Used by the resubmit feature; default is the collector's folder. */
+  notesFolder: string;
 }
 
 export const DEFAULT_SETTINGS: SignalsSettings = {
   pythonPath: "",
   cookiesBrowser: "firefox",
   repoRoot: "",
+  resubmitEnabled: false,
+  notesFolder: DEFAULT_NOTES_FOLDER,
 };
 
 export function vaultBasePath(app: App): string {

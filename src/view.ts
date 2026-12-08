@@ -1,6 +1,8 @@
 import { ItemView, TFile, WorkspaceLeaf } from "obsidian";
 import type SignalsPlugin from "./main";
-import { cardFromNote, pillLabel, sortCards, youtubeIdFromDrop, type VideoCard } from "./cards";
+import type { Pill } from "./resubmit";
+import { cardFromNote, isGridNote, pillLabel, sortCards, youtubeIdFromDrop, type VideoCard } from "./cards";
+import { choosePill, DEFAULT_NOTES_FOLDER } from "./resubmit";
 import { runIngest } from "./ingest";
 
 export const VIEW_TYPE = "signals";
@@ -41,6 +43,11 @@ export class SignalsView extends ItemView {
     this.contentEl.empty();
     this.contentEl.addClass("signals");
     this.armExternalDrop();
+    await this.render();
+  }
+
+  /** Re-reads the notes folder and redraws the pane (used after settings or frontmatter changes). */
+  async refresh(): Promise<void> {
     await this.render();
   }
 
@@ -154,10 +161,16 @@ export class SignalsView extends ItemView {
     await this.render();
   }
 
+  /** The configured notes folder while the resubmit feature is on; the default folder otherwise. */
+  notesFolder(): string {
+    const settings = this.plugin.settings;
+    return settings.resubmitEnabled ? settings.notesFolder : DEFAULT_NOTES_FOLDER;
+  }
+
   private async loadCards(): Promise<VideoCard[]> {
     const files = this.app.vault
       .getMarkdownFiles()
-      .filter((file) => file.path.startsWith("Machine/Reference/YouTube/") && file.extension === "md");
+      .filter((file) => isGridNote(file.path, this.notesFolder()));
     const cards: VideoCard[] = [];
     for (const file of files) {
       cards.push(cardFromNote(file.path, await this.app.vault.cachedRead(file)));
@@ -203,7 +216,7 @@ export class SignalsView extends ItemView {
       grid.appendChild(this.cardEl(card.id, card.title, "", card.status, null));
     }
     for (const card of cards) {
-      grid.appendChild(this.cardEl(card.id, card.title, card.author, card.status, card.path));
+      grid.appendChild(this.cardEl(card.id, card.title, card.author, card.status, card.path, this.pillOverride(card)));
     }
 
     root.createEl("p", { cls: "signals-status", text: this.statusText });
@@ -214,7 +227,22 @@ export class SignalsView extends ItemView {
     root.createEl("p", { cls: "signals-version", text: `Signals ${this.plugin.manifest.version}` });
   }
 
-  private cardEl(id: string, title: string, author: string, status: string, path: string | null): HTMLElement {
+  private pillOverride(card: VideoCard): Pill | null {
+    const pill = choosePill(
+      { signals_resubmit: card.resubmit, signals_status: card.signalsStatus },
+      this.plugin.settings.resubmitEnabled,
+    );
+    return pill.kind ? pill : null;
+  }
+
+  private cardEl(
+    id: string,
+    title: string,
+    author: string,
+    status: string,
+    path: string | null,
+    override: Pill | null = null,
+  ): HTMLElement {
     const card = document.createElement("div");
     card.className = "signals-card" + (this.selected === (path || id) ? " is-selected" : "");
     card.setAttribute("role", "button");
@@ -231,8 +259,9 @@ export class SignalsView extends ItemView {
     const meta = card.createDiv({ cls: "signals-meta" });
     meta.createDiv({ cls: "signals-title", text: title });
     meta.createDiv({ cls: "signals-author", text: author });
-    const pill = meta.createEl("span", { cls: `signals-pill is-${status}`, text: pillLabel(status) });
-    pill.setAttr("data-status", status);
+    const pillKind = override?.kind ?? status;
+    const pill = meta.createEl("span", { cls: `signals-pill is-${pillKind}`, text: override ? override.label : pillLabel(status) });
+    pill.setAttr("data-status", pillKind);
     const open = () => {
       this.selected = path || id;
       if (path) {
