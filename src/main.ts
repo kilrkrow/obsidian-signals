@@ -10,7 +10,10 @@ import {
   installObsidianYamlParser,
   refreshResubmitButtons,
   removeAllResubmitButtons,
+  setFlagWrittenHook,
 } from "./resubmit-ui";
+import { pingResubmitWebhook } from "./webhook-ui";
+import { checkWebhookUrl, WEBHOOK_URL_NOT_HTTPS } from "./webhook";
 
 export const RESUBMIT_COMMAND_ID = "resubmit-for-ai-summary";
 
@@ -20,6 +23,8 @@ export default class SignalsPlugin extends Plugin {
   async onload(): Promise<void> {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
     installObsidianYamlParser();
+    setFlagWrittenHook((file) => this.pingWebhook(file));
+    this.register(() => setFlagWrittenHook(null));
     this.registerView(VIEW_TYPE, (leaf: WorkspaceLeaf) => new SignalsView(leaf, this));
     this.addRibbonIcon("radio", "Signals", () => {
       void this.activate();
@@ -93,6 +98,16 @@ export default class SignalsPlugin extends Plugin {
     const outcome = await queueResubmit(this.app, file);
     new Notice(noticeFor(outcome));
     this.scheduleButtonSync();
+    // Fire-and-forget: never awaited, never rolls the flag back.
+    if (outcome === "queued") this.pingWebhook(file);
+  }
+
+  /** Optional webhook ping (only if both webhook settings are filled and the URL is https). */
+  pingWebhook(file: TFile): void {
+    pingResubmitWebhook(this.app, file, {
+      url: this.settings.resubmitWebhookUrl,
+      key: this.settings.resubmitWebhookKey,
+    });
   }
 
   async onSettingsChanged(): Promise<void> {
@@ -186,6 +201,37 @@ class SignalsSettingTab extends PluginSettingTab {
           }),
       );
     folderSetting.settingEl.toggleClass("is-disabled", !this.plugin.settings.resubmitEnabled);
+    new Setting(containerEl)
+      .setName("Resubmit webhook URL")
+      .setDesc(
+        "Optional. One network call, made only when Resubmit for AI summary sets the flag on a note, and only if a webhook key is set too. Must be an https:// URL. Blank keeps the webhook off.",
+      )
+      .addText((text) => {
+        text
+          .setPlaceholder("https://example.invalid/hook")
+          .setValue(this.plugin.settings.resubmitWebhookUrl)
+          .onChange(async (value) => {
+            const check = checkWebhookUrl(value);
+            urlError.toggleClass("is-hidden", check !== "not-https");
+            if (check === "not-https") return; // rejected: keep the stored value
+            this.plugin.settings.resubmitWebhookUrl = value.trim();
+            await this.plugin.saveSettings();
+          });
+      });
+    const urlError = containerEl.createDiv({ cls: "signals-setting-error", text: WEBHOOK_URL_NOT_HTTPS });
+    urlError.toggleClass("is-hidden", checkWebhookUrl(this.plugin.settings.resubmitWebhookUrl) !== "not-https");
+    new Setting(containerEl)
+      .setName("Webhook key")
+      .setDesc(
+        "Optional. Sent as the Authorization: Bearer header of the webhook call. Stored in this plugin's data file in the vault. Blank keeps the webhook off.",
+      )
+      .addText((text) => {
+        text.inputEl.type = "password";
+        text.setValue(this.plugin.settings.resubmitWebhookKey).onChange(async (value) => {
+          this.plugin.settings.resubmitWebhookKey = value.trim();
+          await this.plugin.saveSettings();
+        });
+      });
     containerEl.createEl("p", { cls: "signals-version", text: `Signals ${this.plugin.manifest.version}` });
   }
 }

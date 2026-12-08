@@ -51,6 +51,8 @@ plugin and delete its folder by hand. Settings do not carry over.
 | Repo root | blank | Folder the collector runs from (it must contain `youtube_inbox`, for example this repo's `collector/`). Blank uses the parent folder of the vault. |
 | Enable resubmit for AI summary | off | Opt-in. See [Resubmit for AI summary](#resubmit-for-ai-summary-opt-in). |
 | Notes folder | `Machine/Reference/YouTube/` | Folder the Signals pane grid lists, while the resubmit feature is on. |
+| Resubmit webhook URL | blank | Optional `https://` URL of an external watcher/automation endpoint. One network call is made only on Resubmit, and only if a webhook key is set too. Other URLs are rejected with an inline message. |
+| Webhook key | blank | Optional key sent as `Authorization: Bearer <key>`. Masked input. |
 
 Signals ships no default hotkeys; bind its command under Settings > Hotkeys.
 The settings tab and the pane show the plugin version (`Signals <version>`).
@@ -146,6 +148,30 @@ was.
 
 `signals_resubmit: yes` and `on` are strings in YAML 1.2, not booleans, so
 they are not queued. Signals replaces them with `true`.
+
+## Network use
+
+Signals makes network calls only in these cases:
+
+- **Thumbnails**: the Signals pane loads video thumbnails from `i.ytimg.com`.
+- **Collector**: when you drop a link, the local collector (through `yt-dlp`)
+  contacts YouTube for video metadata and captions.
+- **Resubmit webhook (optional, off by default)**: when "Resubmit for AI
+  summary" sets `signals_resubmit: true` on a note (command or note button),
+  and both **Resubmit webhook URL** and **Webhook key** are filled in, Signals
+  sends one `POST` request to that URL. This lets an external
+  watcher/automation endpoint redo the note right away instead of waiting for
+  its next scheduled check. The request has the header
+  `Authorization: Bearer <key>` and the JSON body
+  `{"source":"obsidian-signals","flagged":["<videoId>"]}`. `videoId` is the
+  note's `id` frontmatter, or the file name without `.md`.
+
+The webhook is off unless both settings are filled. The URL must use `https`.
+The call is fire-and-forget: it never delays the flag write and never undoes
+it. On success, a notice says `Signals: resubmit sent`. Otherwise a notice
+says `Signals: webhook failed (<status>), the flag is still set; the watcher
+will pick it up`. The key is stored in the plugin's `data.json` in the vault.
+The console only shows the videoId and the status code.
 
 ## Privacy
 

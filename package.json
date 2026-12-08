@@ -7,7 +7,7 @@
   "license": "MIT",
   "scripts": {
     "build": "node esbuild.config.mjs production",
-    "test": "node --experimental-strip-types --test src/cards.test.ts src/resubmit.test.ts"
+    "test": "node --experimental-strip-types --test src/cards.test.ts src/resubmit.test.ts src/webhook.test.ts"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

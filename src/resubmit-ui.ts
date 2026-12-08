@@ -98,6 +98,13 @@ function applyState(button: HTMLButtonElement, state: ButtonState): void {
   button.toggleClass("is-queued", state.queued);
 }
 
+/** Called after the note button's flag write succeeded (outcome "queued"). Set by the plugin. */
+let flagWrittenHook: ((file: TFile) => void) | null = null;
+
+export function setFlagWrittenHook(hook: ((file: TFile) => void) | null): void {
+  flagWrittenHook = hook;
+}
+
 function createBar(app: App, file: TFile, enabled: boolean): HTMLElement {
   const bar = document.createElement("div");
   bar.className = BAR_CLASS;
@@ -109,6 +116,7 @@ function createBar(app: App, file: TFile, enabled: boolean): HTMLElement {
     void queueResubmit(app, file).then((outcome) => {
       new Notice(noticeFor(outcome));
       refreshResubmitButtons(app, enabled);
+      if (outcome === "queued") flagWrittenHook?.(file);
     });
   });
   applyState(button, buttonState(cachedFrontmatter(app, file)));
